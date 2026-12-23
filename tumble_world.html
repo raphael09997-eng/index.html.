@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tumble World</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#83dcff; font-family:Arial,sans-serif; touch-action:none; }
+  canvas { display:block; }
+  #hud { position:fixed; inset:0; pointer-events:none; color:white; text-shadow:0 2px 4px #17304d; }
+  #logo { position:absolute; top:12px; left:12px; font-size:clamp(20px,5vw,30px); font-weight:900; letter-spacing:1px; }
+  #status { position:absolute; top:14px; right:12px; background:#17304dcc; padding:8px 12px; border-radius:14px; font-weight:bold; }
+  #help { position:absolute; top:58px; left:12px; font-size:12px; background:#17304dbb; padding:7px 10px; border-radius:10px; }
+  #message { position:absolute; top:42%; left:50%; transform:translate(-50%,-50%); font-size:clamp(24px,7vw,42px); font-weight:900; text-align:center; width:90%; }
+  #controls { position:absolute; bottom:18px; left:0; right:0; display:flex; justify-content:space-between; align-items:end; padding:0 20px; pointer-events:auto; }
+  #stick { width:116px; height:116px; border-radius:50%; background:#17304d55; border:3px solid #ffffffbb; position:relative; touch-action:none; }
+  #knob { position:absolute; width:48px; height:48px; border-radius:50%; background:#fff; left:31px; top:31px; box-shadow:0 3px 8px #0005; }
+  #jump { width:84px; height:84px; border:0; border-radius:50%; color:#fff; font-weight:900; font-size:17px; background:linear-gradient(#ffca3a,#ff7b22); box-shadow:0 5px 0 #c84c18; }
+  #jump:active { transform:translateY(3px); box-shadow:0 2px 0 #c84c18; }
+  #restart { pointer-events:auto; position:absolute; bottom:20px; left:50%; transform:translateX(-50%); border:0; border-radius:20px; padding:10px 16px; font-weight:bold; display:none; }
+  @media (min-width:800px) { #controls { opacity:.8; } }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="logo">🌎 TUMBLE WORLD</div>
+  <div id="status">🏁 Chegue ao final!</div>
+  <div id="help">Arraste o controle para andar • Toque PULAR</div>
+  <div id="message"></div>
+  <div id="controls">
+    <div id="stick"><div id="knob"></div></div>
+    <button id="jump">PULAR</button>
+  </div>
+  <button id="restart">Jogar novamente</button>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x83dcff);
+scene.fog = new THREE.Fog(0x83dcff, 28, 100);
+
+const camera = new THREE.PerspectiveCamera(65, innerWidth/innerHeight, 0.1, 150);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6883a0, 2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(-8,18,8); sun.castShadow = true; scene.add(sun);
+
+const mat = c => new THREE.MeshStandardMaterial({color:c, roughness:.75});
+const floorMat = mat(0x47c96b);
+const floor = new THREE.Mesh(new THREE.BoxGeometry(13,1,100), floorMat);
+floor.position.set(0,-.6,-39); floor.receiveShadow=true; scene.add(floor);
+
+function box(w,h,d,x,y,z,color) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(color));
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true; scene.add(m); return m;
+}
+// Side rails and colorful lane markers
+box(.35,1,100,-6.5,.05,-39,0xffcf45); box(.35,1,100,6.5,.05,-39,0xffcf45);
+for(let z=5; z>-88; z-=10) {
+  box(12,.08,.25,0,-.04,z,0xffffff);
+}
+// Start platform
+box(13,.25,7,0,-.02,4,0x5b8cff);
+
+// Simple cute bean character
+const player = new THREE.Group(); scene.add(player);
+const body = new THREE.Mesh(new THREE.CapsuleGeometry(.55,.65,6,12), mat(0xff4f91));
+body.position.y=.95; body.castShadow=true; player.add(body);
+const faceMat = new THREE.MeshStandardMaterial({color:0xffffff});
+for (const x of [-.19,.19]) {
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(.09,12,12), faceMat);
+  eye.position.set(x,1.12,.47); player.add(eye);
+}
+const pupilMat=mat(0x17233a);
+for (const x of [-.19,.19]) {
+  const p = new THREE.Mesh(new THREE.SphereGeometry(.04,10,10), pupilMat);
+  p.position.set(x,1.11,.55); player.add(p);
+}
+
+// Obstacles: rotating padded sweepers across the course
+const sweepers=[];
+for (const z of [-12,-28,-45,-62,-76]) {
+  const pivot = new THREE.Group(); pivot.position.set(0,.65,z); scene.add(pivot);
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(10,.45,.8), mat(0xff6b35));
+  beam.castShadow=true; pivot.add(beam);
+  const cap1 = new THREE.Mesh(new THREE.SphereGeometry(.42,16,12),mat(0xffd447)); cap1.position.x=-5; pivot.add(cap1);
+  const cap2 = cap1.clone(); cap2.position.x=5; pivot.add(cap2);
+  sweepers.push(pivot);
+}
+// Bouncy colored pillars to weave around
+for (const [x,z,c] of [[-3,-20,0x9b5de5],[3,-36,0x00bbf9],[-3,-53,0xf15bb5],[3,-69,0xfee440]]) {
+  const p = new THREE.Mesh(new THREE.CylinderGeometry(.7,.7,2,20),mat(c));
+  p.position.set(x, .5,z); p.castShadow=true; scene.add(p);
+}
+// Finish arch
+box(.7,4,1,-5.8,1.5,-88,0xffd447); box(.7,4,1,5.8,1.5,-88,0xffd447); box(12, .7,1,0,3.3,-88,0xff4f91);
+const finishText = document.createElement('div');
+finishText.textContent='CHEGADA'; finishText.style.cssText='position:fixed;top:18%;left:50%;transform:translateX(-50%);font-weight:900;font-size:24px;color:#fff;text-shadow:0 2px 5px #333;pointer-events:none;';
+document.body.appendChild(finishText);
+
+const state={x:0,z:3,vy:0,onGround:true,won:false};
+const input={x:0,y:0};
+const status=document.getElementById('status'), message=document.getElementById('message'), restart=document.getElementById('restart');
+function reset(){state.x=0;state.z=3;state.vy=0;state.onGround=true;state.won=false;player.position.set(0,0,3);message.textContent='';restart.style.display='none';status.textContent='🏁 Chegue ao final!';}
+restart.onclick=reset;
+
+// Virtual joystick
+const stick=document.getElementById('stick'), knob=document.getElementById('knob');
+let stickPointer=null;
+function setStick(e){
+ const r=stick.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
+ let dx=e.clientX-cx, dy=e.clientY-cy, len=Math.hypot(dx,dy), max=38;
+ if(len>max){dx=dx/len*max;dy=dy/len*max;}
+ input.x=dx/max; input.y=dy/max;
+ knob.style.transform=`translate(${dx}px,${dy}px)`;
+}
+stick.addEventListener('pointerdown',e=>{stickPointer=e.pointerId;stick.setPointerCapture(e.pointerId);setStick(e);});
+stick.addEventListener('pointermove',e=>{if(e.pointerId===stickPointer)setStick(e);});
+function releaseStick(){stickPointer=null;input.x=0;input.y=0;knob.style.transform='translate(0,0)';}
+stick.addEventListener('pointerup',releaseStick); stick.addEventListener('pointercancel',releaseStick);
+document.getElementById('jump').addEventListener('pointerdown',e=>{e.preventDefault();jump();});
+function jump(){if(state.onGround&&!state.won){state.vy=8.5;state.onGround=false;}}
+addEventListener('keydown',e=>{
+ if(['ArrowUp','w','W'].includes(e.key))input.y=-1;
+ if(['ArrowDown','s','S'].includes(e.key))input.y=1;
+ if(['ArrowLeft','a','A'].includes(e.key))input.x=-1;
+ if(['ArrowRight','d','D'].includes(e.key))input.x=1;
+ if(e.code==='Space')jump();
+});
+addEventListener('keyup',e=>{
+ if(['ArrowUp','w','W','ArrowDown','s','S'].includes(e.key))input.y=0;
+ if(['ArrowLeft','a','A','ArrowRight','d','D'].includes(e.key))input.x=0;
+});
+
+const clock=new THREE.Clock();
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.035);
+ sweepers.forEach((s,i)=>s.rotation.y += dt*(i%2? -1.8:1.8));
+ if(!state.won){
+   // Up on the stick moves forward along the course
+   state.x += input.x*7*dt;
+   state.z += input.y*10*dt;
+   state.x=THREE.MathUtils.clamp(state.x,-5.65,5.65);
+   state.z=THREE.MathUtils.clamp(state.z,-91,5);
+   state.vy-=20*dt; player.position.y+=state.vy*dt;
+   if(player.position.y<=0){player.position.y=0;state.vy=0;state.onGround=true;}
+   player.position.x=state.x; player.position.z=state.z;
+   // Small collisions with the side pillars and rotating bars
+   for(const p of scene.children){
+     if(p.geometry && p.geometry.type==='CylinderGeometry'){
+       const dx=state.x-p.position.x, dz=state.z-p.position.z;
+       if(Math.hypot(dx,dz)<1.15 && player.position.y<1.2){state.x += Math.sign(dx||1)*.12;state.z += .12;}
+     }
+   }
+   if(state.z < -87){
+     state.won=true;message.textContent='🏆 VOCÊ VENCEU!';status.textContent='🌟 Campeão do Tumble World!';restart.style.display='block';
+   } else {
+     status.textContent=`🏁 Progresso: ${Math.max(0,Math.min(100,Math.round((3-state.z)/90*100)))}%`;
+   }
+ }
+ // Face forward, camera follows behind and above
+ camera.position.lerp(new THREE.Vector3(player.position.x, player.position.y+6, player.position.z+10), .09);
+ camera.lookAt(player.position.x, player.position.y+1, player.position.z-3);
+ renderer.render(scene,camera);
+}
+reset(); animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
